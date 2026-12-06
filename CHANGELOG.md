@@ -59,3 +59,7 @@ package release is useful for users.
   numbers, strict about every argument), `VirtualClock` and `SqsTestModule`,
   which creates a `.fifo` queue name as a FIFO queue. One semantics contract
   runs against it and against a real endpoint (ElasticMQ in CI).
+- **Peers.** `class-validator` is an optional peer at `^0.14.0 || ^0.15.0`, so
+  an application on `class-validator` 0.15 installs without `ERESOLVE`. The
+  package never imports it: validation runs in the application's own
+  `ValidationPipe`.

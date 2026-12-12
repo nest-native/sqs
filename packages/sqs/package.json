@@ -75,7 +75,7 @@
     }
   },
   "devDependencies": {
-    "@aws-sdk/client-sqs": "^3.1178.0",
+    "@aws-sdk/client-sqs": "^3.1184.0",
     "@nestjs/common": "^11.2.7",
     "@nestjs/core": "^11.2.7",
     "reflect-metadata": "^0.2.2",

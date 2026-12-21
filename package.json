@@ -52,5 +52,9 @@
     "ts-node": "^10.9.2",
     "typescript": "^6.0.3"
   },
-  "packageManager": "npm@11.21.1"
+  "packageManager": "npm@11.21.1",
+  "overrides": {
+    "glob": "^14.0.6",
+    "minimatch": "^11.0.10"
+  }
 }

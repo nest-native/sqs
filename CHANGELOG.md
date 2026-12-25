@@ -8,6 +8,11 @@ package release is useful for users.
 
 ## Unreleased
 
+- **The `@aws-sdk/client-sqs` peer range is `^3.600.0` again**, as the README
+  says. 0.1.0 and 0.2.0 were published asking for `^3.1193.0`, so installing them
+  next to an older SDK failed with a peer conflict or added a second copy. The
+  code always ran on 3.600.0, which CI tests.
+
 ## 0.2.0 - 2026-12-25
 
 - **Node.js 22.12 or newer is required**, up from 22.0. NestJS 12 and

@@ -8,6 +8,10 @@ updates:
       day: "monday"
       time: "09:00"
       timezone: "America/Sao_Paulo"
+    # The default strategy raises every range to the new version, the published
+    # peerDependencies included, which narrows what applications may install.
+    # This one changes a range only when the new version is outside it.
+    versioning-strategy: increase-if-necessary
     open-pull-requests-limit: 5
     commit-message:
       prefix: "chore(deps)"

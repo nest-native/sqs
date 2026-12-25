@@ -78,7 +78,7 @@ details hidden behind it. The bar: feel like a first-class Nest transport, drive
   sequence numbers), and the visibility heartbeat.
 - 0.2.0: batch handlers with partial failures, the handler timeout,
   `SqsConsumerRegistry`, the health indicator, and the `/outbox` transport for
-  `@nestjs/outbox`. The samples and the documentation site come later.
+  `@nestjs/outbox`, with the samples and the documentation site.
 - Neither ships: an explicit dead-letter move (the redrive policy is the
   dead-letter mechanism; the recipe below is the documented pattern), the SQS
   Extended Client (S3 payloads), automatic coalescing of `send()` calls, queue
@@ -93,6 +93,11 @@ details hidden behind it. The bar: feel like a first-class Nest transport, drive
   feature modules, constructor DI and request-scoped providers, the enhancers,
   the error mapper and the dead-letter recipe, and graceful shutdown.
 - Focused samples under `sample/01-*` … isolate one topic each.
+- Every sample runs in memory by default, and against an emulator when
+  `SQS_ENDPOINT` is set. Its `scripts/smoke.ts` asserts the behaviour on a virtual
+  clock, never by sleeping, and CI runs it on NestJS 11 and 12.
+- The documentation site (`website/`) is the one home of the reference text. The
+  READMEs show an example and link to it, so a behaviour is described once.
 - Never simplify the showcase for brevity.
 
 ### 5. Implementation Invariants

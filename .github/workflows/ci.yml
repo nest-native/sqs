@@ -213,8 +213,9 @@ jobs:
     name: NestJS ${{ matrix.nest.label }} compatibility (Node 22)
     runs-on: ubuntu-latest
     # The published peer range is @nestjs/* ^11 || ^12. The devDependencies and
-    # the lockfile every other job installs stay on 11.x, so this matrix makes
-    # the two ENDS of the range tested claims: each leg installs one end on top
+    # the lockfile every other job installs are on 12.x, so this matrix is what
+    # keeps the older end of the range a tested claim: each leg installs one
+    # older 11.x on top
     # of the lockfile with --no-save, proves the tree it got, and runs the unit
     # suite and the package build against it. The unit suite holds the shutdown
     # decision (the drain in beforeApplicationShutdown finishes before any
@@ -227,8 +228,9 @@ jobs:
           # exactly, so a downgrade that silently no-ops cannot pass as a floor
           # run; @nestjs/testing moves in lockstep with core.
           - { label: '11 floor', spec: '11.0.0' }
-          # ^12.0.0 floats, so a new 12.x patch is tested on the next run.
-          - { label: '12', spec: '^12.0.0' }
+          # The newest 11.x: most NestJS applications still run this line, and
+          # it floats, so a new 11.x patch is tested on the next run.
+          - { label: '11 latest', spec: '^11.0.0' }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

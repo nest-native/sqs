@@ -8,6 +8,12 @@ package release is useful for users.
 
 ## Unreleased
 
+## 0.1.0 - 2026-12-24
+
+First release. Not in it yet, and planned for 0.2.0: batch handlers with partial
+failures, a handler timeout, the consumer registry (start, stop and status from
+code), the health indicator, and the `@nestjs/outbox` transport.
+
 - **The module.** `SqsModule.forRoot()`, `forRootAsync()` and `forFeature()`,
   with logical queues (a name resolved with `GetQueueUrl` and cached, a URL, a
   cross-account name) and named clients for other regions or accounts. The

@@ -15,8 +15,8 @@ details hidden behind it. The bar: feel like a first-class Nest transport, drive
   `@aws-sdk/client-sqs` through its own driver seam (`driver.ts`).
 - Decorator-first, OOP, heavy use of NestJS DI.
 - Current stabilization support line:
-  - Node.js `>=22` (`>=22.12` on the NestJS 12 end: 12 is ESM-only and
-    `require(esm)` is behind a flag before 22.12.0; `engines` stays `>=22`)
+  - Node.js `>=22.12`: NestJS 12 and `@nestjs/outbox` are ESM-only, and
+    `require(esm)` is behind a flag before 22.12.0. A CI leg tests on 22.12.0
   - NestJS `^11.0.0 || ^12.0.0`
   - `@aws-sdk/client-sqs` `^3.600.0` — the floor of `@ssut/nestjs-sqs` 3.0.1,
     so migrating needs no SDK upgrade

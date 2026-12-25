@@ -8,6 +8,9 @@ package release is useful for users.
 
 ## Unreleased
 
+- **Node.js 22.12 or newer is required**, up from 22.0. NestJS 12 and
+  `@nestjs/outbox` already needed it: both are ESM-only, and older 22.x releases
+  cannot `require()` them.
 - **Batch handlers.** `@SqsHandler(queue, { batch: true })` takes every message
   of one receive in one call. Returning deletes them, except the ones marked with
   `ctx.fail(message, error?)`; an error or a timeout sends each message to the

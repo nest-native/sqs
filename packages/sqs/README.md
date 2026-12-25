@@ -429,9 +429,8 @@ async placed(@SqsMessage() { id, payload }: OutboxEnvelope<OrderPlaced>, @SqsCtx
 }
 ```
 
-This entry point needs Node.js 22.12 or newer, because `@nestjs/outbox` is
-ESM-only. If you register `SqsModule` with `isGlobal: false`, pass it in
-`OutboxModule`'s `imports`.
+If you register `SqsModule` with `isGlobal: false`, pass it in `OutboxModule`'s
+`imports`.
 
 ## Testing
 

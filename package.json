@@ -32,7 +32,7 @@
     "test:full": "npm run test && SQS_ENDPOINT=http://127.0.0.1:19324 SQS_PAUSE_CONTAINER=nest-sqs-elasticmq npm run test:integration:strict"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12"
   },
   "scarfSettings": {
     "enabled": false

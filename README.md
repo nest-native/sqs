@@ -73,10 +73,10 @@ path from it.
 
 | Runtime | Supported line |
 | --- | --- |
-| Node.js | `>=22` (`>=22.12` with NestJS 12) |
+| Node.js | `>=22.12` |
 | NestJS | `^11.0.0 \|\| ^12.0.0` |
 | `@aws-sdk/client-sqs` | `^3.600.0` |
-| `@nestjs/outbox` (optional) | `^1.0.0`, on Node.js `>=22.12` |
+| `@nestjs/outbox` (optional) | `^1.0.0` |
 | Emulators | any that speaks the AWS JSON protocol: ElasticMQ `>=1.4.0` (tested), LocalStack |
 
 ## Installation
@@ -149,7 +149,7 @@ emulators, and testing:
 
 ## Quality Gates
 
-- build and typecheck on Node.js 22 and 24; tests on Node.js 22
+- build and typecheck on Node.js 22 and 24; tests on the newest Node.js 22 and on 22.12.0, the oldest supported
 - coverage with `c8`, enforced at 100% for statements, branches, functions and lines
 - cognitive complexity enforced with Biome, threshold `15`
 - a NestJS matrix that installs the 11 line (`11.0.0`, and the newest `^11`) on

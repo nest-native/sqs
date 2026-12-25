@@ -8,6 +8,8 @@ package release is useful for users.
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-25
+
 - **Node.js 22.12 or newer is required**, up from 22.0. NestJS 12 and
   `@nestjs/outbox` already needed it: both are ESM-only, and older 22.x releases
   cannot `require()` them.

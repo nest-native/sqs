@@ -1,54 +1,50 @@
-import { LoggerService } from '@nestjs/common';
-import { settlesWithin, SqsClock } from './clock';
-import { SQS_MAX_VISIBILITY_SECONDS } from './constants';
 import { SqsReceivedMessage } from './driver';
-import { SqsContext, SqsMessageControl, SqsQueueInfo } from './sqs-context';
-import { SqsErrorBehavior, SqsErrorMapper } from './sqs-error-mapping';
-import { remainingVisibilitySeconds, SqsHeartbeat, SqsHeartbeatBeat } from './sqs-heartbeat';
+import { SqsBatchContext } from './sqs-batch-context';
+import { SqsContext } from './sqs-context';
+import { SqsDelivery, SqsDeliveryOptions } from './sqs-delivery';
+import { SqsHandlerRun } from './sqs-handler-run';
 import { parseSqsBody } from './sqs-message-codec';
 import { SqsPermits } from './sqs-permits';
-import { retryDelaySeconds, SqsRetryBackoffOptions } from './sqs-retry-backoff';
-import { SqsSettler } from './sqs-settler';
+import { SqsRunningWork } from './sqs-running-work';
 
 /**
- * What a handler runner receives for one message: the parsed body and its
- * context.
+ * What a handler runner receives: the parsed body and the message's context,
+ * or, for a batch handler, the parsed bodies and the batch's context.
  *
  * @internal
  */
-export interface SqsHandlerInvocation {
+export interface SqsHandlerInvocation<Context = SqsContext | SqsBatchContext> {
   payload: unknown;
-  context: SqsContext;
+  context: Context;
 }
 
 /** @internal */
-export interface SqsDispatcherOptions {
-  queue: SqsQueueInfo;
-  run(invocation: SqsHandlerInvocation): Promise<unknown>;
-  errorMapper: SqsErrorMapper;
-  retryBackoff?: Required<SqsRetryBackoffOptions>;
-  settler: SqsSettler;
+export interface SqsDispatcherOptions<Context> extends SqsDeliveryOptions {
+  run(invocation: SqsHandlerInvocation<Context>): Promise<unknown>;
   permits: SqsPermits;
-  clock: SqsClock;
-  logger: LoggerService;
-  /** Extends the visibility of every held message; unset when it is off. */
-  heartbeat?: SqsHeartbeat;
-  random?: () => number;
+  /** The handler's deadline; unset, there is none. */
+  handlerTimeoutMs?: number;
+  /** Handlers the transport stopped waiting for that are still running. */
+  abandoned: Set<SqsHandlerRun>;
 }
 
-interface Delivery {
-  readonly message: SqsReceivedMessage;
-  readonly receiptHandle: string;
-  readonly receivedAt: number;
-  readonly abort: AbortController;
-  /** FIFO queues only: the message group whose chain the message is in. */
-  readonly group?: string;
-  /** Its visibility heartbeat, from receive to settle; unset when the heartbeat is off. */
-  readonly beat?: SqsHeartbeatBeat;
-  /** Deleted (automatically or with `ctx.delete()`) or retried: nothing more to do. */
-  settled: boolean;
-  /** Released at the end of the shutdown drain: its outcome is ignored. */
-  abandoned: boolean;
+/** Runs the messages of one consumer and settles them. @internal */
+export interface SqsMessageDispatcher {
+  /** How many messages are held, from receive to settle. */
+  readonly held: number;
+  /** How many of them are being handled. */
+  readonly inFlight: number;
+  /** Take the messages of one receive, whose permits the poller took. */
+  dispatch(messages: SqsReceivedMessage[]): void;
+  /** Release the held messages whose handler has not started. */
+  releaseWaiting(): Promise<void>;
+  /** Wait for the messages being handled, then release what is left. */
+  drain(timeoutMs: number): Promise<void>;
+}
+
+interface Held {
+  readonly delivery: SqsDelivery;
+  readonly run: SqsHandlerRun;
 }
 
 /**
@@ -69,51 +65,32 @@ interface Delivery {
  *
  * @internal
  */
-export class SqsDispatcher {
-  /** Every held message: waiting in a group chain, running, or being settled. */
-  private readonly held = new Set<Delivery>();
-  /** The messages whose handler started, until they are settled. */
-  private readonly running = new Map<Delivery, Promise<void>>();
+export class SqsDispatcher implements SqsMessageDispatcher {
+  private heldCount = 0;
+  private readonly running: SqsRunningWork;
   /** FIFO queues only: each group's held messages in receive order; the first one runs. */
-  private readonly chains = new Map<string, Delivery[]>();
+  private readonly chains = new Map<string, Held[]>();
 
-  constructor(private readonly options: SqsDispatcherOptions) {}
+  constructor(private readonly options: SqsDispatcherOptions<SqsContext>) {
+    this.running = new SqsRunningWork({ ...options, queueKey: options.queue.key });
+  }
 
-  /** How many messages are held. */
-  get size(): number {
-    return this.held.size;
+  get held(): number {
+    return this.heldCount;
+  }
+
+  get inFlight(): number {
+    return this.running.messages;
   }
 
   /**
-   * Take one received message. It owns one permit, given back once it is
-   * settled. On a FIFO queue it runs once every earlier held message of its
-   * group has settled.
+   * Each message owns one permit, given back once it is settled. On a FIFO
+   * queue it runs once every earlier held message of its group has settled.
    */
-  dispatch(message: SqsReceivedMessage): void {
-    const receiptHandle = message.ReceiptHandle as string;
-    const receivedAt = this.options.clock.now();
-    const delivery: Delivery = {
-      message,
-      receiptHandle,
-      receivedAt,
-      abort: new AbortController(),
-      group: this.options.queue.isFifo ? (message.Attributes?.MessageGroupId ?? '') : undefined,
-      beat: this.options.heartbeat?.start({ messageId: message.MessageId ?? '', receiptHandle, receivedAt }),
-      settled: false,
-      abandoned: false,
-    };
-    this.held.add(delivery);
-    if (delivery.group === undefined) {
-      this.start(delivery);
-      return;
+  dispatch(messages: SqsReceivedMessage[]): void {
+    for (const message of messages) {
+      this.hold(message);
     }
-    const chain = this.chains.get(delivery.group);
-    if (chain) {
-      chain.push(delivery);
-      return;
-    }
-    this.chains.set(delivery.group, [delivery]);
-    this.start(delivery);
   }
 
   /**
@@ -134,119 +111,71 @@ export class SqsDispatcher {
     await this.release(waiting);
   }
 
-  /**
-   * Wait up to `timeoutMs` for the messages being handled. Those still running
-   * then are abandoned: their `signal` aborts and they are released
-   * (visibility 0), so another consumer picks them up at once.
-   */
-  async drain(timeoutMs: number): Promise<void> {
-    const pending = [...this.running.values()];
-    if (pending.length === 0) {
-      return;
-    }
-    if (await settlesWithin(this.options.clock, Promise.allSettled(pending), timeoutMs)) {
-      return;
-    }
-    // A message whose delete or retry is already under way is finishing, not stuck.
-    const stragglers = [...this.running.keys()].filter(delivery => !delivery.settled);
-    if (stragglers.length === 0) {
-      return;
-    }
-    this.options.logger.warn(
-      `${stragglers.length} message(s) on "${this.options.queue.key}" were still being handled after ` +
-        `${timeoutMs} ms; releasing them for another consumer.`,
-    );
-    for (const delivery of stragglers) {
-      delivery.abandoned = true;
-      delivery.abort.abort();
-    }
-    await Promise.all(stragglers.map(delivery => this.setVisibility(delivery, 0)));
+  drain(timeoutMs: number): Promise<void> {
+    return this.running.drain(timeoutMs);
   }
 
-  private start(delivery: Delivery): void {
-    const work = this.process(delivery).finally(() => this.complete(delivery));
-    this.running.set(delivery, work);
+  private hold(message: SqsReceivedMessage): void {
+    const { clock, handlerTimeoutMs, abandoned } = this.options;
+    const run = new SqsHandlerRun({ clock, timeoutMs: handlerTimeoutMs, abandoned });
+    const delivery: SqsDelivery = new SqsDelivery(this.options, message, run.signal, () =>
+      this.releaseSuccessors(delivery),
+    );
+    const held: Held = { delivery, run };
+    this.heldCount += 1;
+    if (delivery.group === undefined) {
+      this.start(held);
+      return;
+    }
+    const chain = this.chains.get(delivery.group);
+    if (chain) {
+      chain.push(held);
+      return;
+    }
+    this.chains.set(delivery.group, [held]);
+    this.start(held);
+  }
+
+  private start(held: Held): void {
+    const work = { run: held.run, deliveries: [held.delivery] };
+    this.running.track(work, this.process(held), () => this.complete(held.delivery));
   }
 
   /** A running message settled: give its permit back and run the next of its group. */
-  private complete(delivery: Delivery): void {
-    this.running.delete(delivery);
-    this.held.delete(delivery);
-    this.options.permits.give(1);
-    if (delivery.group === undefined) {
+  private complete({ group }: SqsDelivery): void {
+    this.letGo();
+    if (group === undefined) {
       return;
     }
-    const chain = this.chains.get(delivery.group) as Delivery[];
+    const chain = this.chains.get(group) as Held[];
     chain.shift();
     const next = chain[0];
     if (next) {
       this.start(next);
     } else {
-      this.chains.delete(delivery.group);
+      this.chains.delete(group);
     }
   }
 
-  private async process(delivery: Delivery): Promise<void> {
-    const context = new SqsContext(
-      this.options.queue,
-      delivery.message,
-      delivery.abort.signal,
-      this.control(delivery),
+  private async process({ delivery, run }: Held): Promise<void> {
+    const { context } = delivery;
+    const result = await run.execute(async () =>
+      this.options.run({ payload: parseSqsBody(context.getMessage().Body), context }),
     );
-    let outcome: SqsErrorBehavior | 'handled';
-    try {
-      await this.options.run({ payload: parseSqsBody(delivery.message.Body), context });
-      outcome = 'handled';
-    } catch (error) {
-      outcome = await this.map(error, context);
-    }
-    if (delivery.settled || delivery.abandoned) {
+    if (result.status === 'released') {
       return;
     }
-    delivery.settled = true;
+    const outcome = result.status === 'failed' ? await delivery.decide(result.error) : 'delete';
+    if (!delivery.open) {
+      return;
+    }
     if (outcome === 'retry') {
-      await this.retry(delivery, context.getReceiveCount());
+      await delivery.retry();
       await this.releaseSuccessors(delivery);
-    } else {
-      await delivery.beat?.stop();
-      if (!(await this.options.settler.delete(delivery.receiptHandle))) {
-        // SQS still has the message and will deliver it again: nothing of its group may run first.
-        await this.releaseSuccessors(delivery);
-      }
+    } else if (!(await delivery.delete())) {
+      // SQS still has the message and will deliver it again: nothing of its group may run first.
+      await this.releaseSuccessors(delivery);
     }
-  }
-
-  private async map(error: unknown, context: SqsContext): Promise<SqsErrorBehavior> {
-    let behavior: SqsErrorBehavior;
-    try {
-      behavior = (await this.options.errorMapper(error, context)) === 'delete' ? 'delete' : 'retry';
-    } catch (mapperError) {
-      this.options.logger.error(
-        `The SQS error mapper threw while mapping a failure on "${this.options.queue.key}" ` +
-          `(${describe(mapperError)}); retrying the message.`,
-      );
-      behavior = 'retry';
-    }
-    this.options.logger.warn(
-      `Message ${context.getMessageId()} on "${this.options.queue.key}" failed: ${describe(error)}; ` +
-        `${behavior === 'delete' ? 'deleting it' : 'retrying it'}.`,
-    );
-    return behavior;
-  }
-
-  /** Set the backoff as the message's visibility; without a backoff, leave it alone. */
-  private async retry(delivery: Delivery, receiveCount: number): Promise<void> {
-    await delivery.beat?.stop();
-    const backoff = this.options.retryBackoff;
-    if (!backoff) {
-      return;
-    }
-    const remaining = remainingVisibilitySeconds(this.options.clock, delivery.receivedAt);
-    if (remaining < 1) {
-      return;
-    }
-    const delay = retryDelaySeconds(backoff, receiveCount, this.options.random);
-    await this.options.settler.changeVisibility(delivery.receiptHandle, Math.min(delay, remaining));
   }
 
   /**
@@ -256,59 +185,26 @@ export class SqsDispatcher {
    * delete answered: SQS then holds the group until that message is visible
    * again, and serves it first.
    */
-  private async releaseSuccessors(delivery: Delivery): Promise<void> {
-    if (delivery.group === undefined) {
+  private async releaseSuccessors({ group }: SqsDelivery): Promise<void> {
+    if (group === undefined) {
       return;
     }
     // The chain exists while its first message runs; the retried message is that one.
-    const successors = (this.chains.get(delivery.group) as Delivery[]).splice(1);
-    if (successors.length > 0) {
-      await this.release(successors);
-    }
+    await this.release((this.chains.get(group) as Held[]).splice(1));
   }
 
   /** Release held messages that never ran (visibility 0) and give their permits back. */
-  private async release(deliveries: Delivery[]): Promise<void> {
+  private async release(waiting: Held[]): Promise<void> {
     await Promise.all(
-      deliveries.map(async delivery => {
-        await this.setVisibility(delivery, 0);
-        this.held.delete(delivery);
-        this.options.permits.give(1);
+      waiting.map(async ({ delivery }) => {
+        await delivery.release();
+        this.letGo();
       }),
     );
   }
 
-  /** Stop the message's heartbeat, then set its visibility. */
-  private async setVisibility(delivery: Delivery, seconds: number): Promise<boolean> {
-    await delivery.beat?.stop();
-    return this.options.settler.changeVisibility(delivery.receiptHandle, seconds);
+  private letGo(): void {
+    this.heldCount -= 1;
+    this.options.permits.give(1);
   }
-
-  private control(delivery: Delivery): SqsMessageControl {
-    return {
-      delete: async () => {
-        if (delivery.settled || delivery.abandoned) {
-          return;
-        }
-        delivery.settled = true;
-        await delivery.beat?.stop();
-        if (!(await this.options.settler.delete(delivery.receiptHandle))) {
-          await this.releaseSuccessors(delivery);
-          throw new Error(`SQS did not delete message ${delivery.message.MessageId}.`);
-        }
-      },
-      changeVisibility: async (seconds: number) => {
-        if (!Number.isInteger(seconds) || seconds < 0 || seconds > SQS_MAX_VISIBILITY_SECONDS) {
-          throw new RangeError(`A visibility timeout is an integer from 0 to ${SQS_MAX_VISIBILITY_SECONDS} seconds.`);
-        }
-        if (!(await this.setVisibility(delivery, seconds))) {
-          throw new Error(`SQS did not change the visibility of message ${delivery.message.MessageId}.`);
-        }
-      },
-    };
-  }
-}
-
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

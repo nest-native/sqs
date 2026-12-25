@@ -1,8 +1,10 @@
 import { LoggerService } from '@nestjs/common';
 import { SqsClock } from './clock';
 import { ResolvedConsumerOptions } from './sqs-consumer-options';
-import { SqsDispatcher, SqsHandlerInvocation } from './sqs-dispatcher';
+import { SqsBatchDispatcher } from './sqs-batch-dispatcher';
+import { SqsDispatcher, SqsHandlerInvocation, SqsMessageDispatcher } from './sqs-dispatcher';
 import { SqsErrorMapper } from './sqs-error-mapping';
+import { SqsHandlerRun } from './sqs-handler-run';
 import { SqsHeartbeat } from './sqs-heartbeat';
 import { SqsPermits } from './sqs-permits';
 import { SqsPoller } from './sqs-poller';
@@ -14,11 +16,36 @@ import { SqsSettler } from './sqs-settler';
 export interface SqsQueueConsumerOptions {
   queue: ResolvedSqsQueue;
   consumer: ResolvedConsumerOptions;
+  /** The handler takes the messages of one receive at once. */
+  batch: boolean;
+  /** Shared by every consumer a handle creates: an abandoned handler outlives a restart. */
+  abandoned: Set<SqsHandlerRun>;
   run(invocation: SqsHandlerInvocation): Promise<unknown>;
   errorMapper: SqsErrorMapper;
   retryBackoff?: Required<SqsRetryBackoffOptions>;
   clock: SqsClock;
   logger: LoggerService;
+}
+
+/** What one queue's consumer is doing. */
+export interface SqsQueueConsumerStatus {
+  /** How many messages, or batches for a batch handler, it handles at once. */
+  concurrency: number;
+  /** Every slot is taken, so it is not receiving. */
+  saturated: boolean;
+  /** Messages it holds, from receive to settle. */
+  held: number;
+  /** The held messages whose handler is running; the others wait behind their FIFO group. */
+  inFlight: number;
+  /** Handlers it stopped waiting for (`handlerTimeoutMs`, or a drain) that are still running. */
+  abandoned: number;
+  /** When a receive last succeeded, in epoch milliseconds; an empty receive counts. */
+  lastReceiveAt?: number;
+  consecutiveReceiveFailures: number;
+  /** Why the last receive failed; unset once one succeeds. */
+  lastReceiveError?: string;
+  /** A receive has been in flight for over twice its deadline. */
+  stalled: boolean;
 }
 
 /**
@@ -31,17 +58,22 @@ export interface SqsQueueConsumerOptions {
  */
 export class SqsQueueConsumer {
   private readonly settler: SqsSettler;
-  private readonly dispatcher: SqsDispatcher;
+  private readonly dispatcher: SqsMessageDispatcher;
+  private readonly permits: SqsPermits;
+  private readonly abandoned: Set<SqsHandlerRun>;
   private readonly poller: SqsPoller;
 
   constructor(options: SqsQueueConsumerOptions) {
     const { queue, consumer, clock, logger } = options;
     const permits = new SqsPermits(consumer.concurrency);
+    this.permits = permits;
+    this.abandoned = options.abandoned;
     this.settler = new SqsSettler(queue.driver, queue.url, queue.key, logger);
     const heartbeat =
       consumer.heartbeat &&
       new SqsHeartbeat({ ...consumer.heartbeat, settler: this.settler, clock, logger, queueKey: queue.key });
-    this.dispatcher = new SqsDispatcher({
+    const Dispatcher = options.batch ? SqsBatchDispatcher : SqsDispatcher;
+    this.dispatcher = new Dispatcher({
       queue: {
         key: queue.key,
         name: queue.name,
@@ -57,6 +89,8 @@ export class SqsQueueConsumer {
       clock,
       logger,
       heartbeat,
+      handlerTimeoutMs: consumer.handlerTimeoutMs,
+      abandoned: options.abandoned,
     });
     this.poller = new SqsPoller({
       queue,
@@ -64,10 +98,11 @@ export class SqsQueueConsumer {
       waitTimeSeconds: consumer.waitTimeSeconds,
       receiveTimeoutMs: consumer.receiveTimeoutMs,
       visibilityTimeout: consumer.visibilityTimeout,
+      batch: options.batch,
       permits,
       clock,
       logger,
-      dispatch: message => this.dispatcher.dispatch(message),
+      dispatch: messages => this.dispatcher.dispatch(messages),
       release: messages => {
         for (const message of messages) {
           void this.settler.changeVisibility(message.ReceiptHandle as string, 0);
@@ -78,6 +113,17 @@ export class SqsQueueConsumer {
 
   start(): void {
     this.poller.start();
+  }
+
+  status(): SqsQueueConsumerStatus {
+    return {
+      concurrency: this.permits.total,
+      saturated: this.permits.available === 0 && this.dispatcher.held > 0,
+      held: this.dispatcher.held,
+      inFlight: this.dispatcher.inFlight,
+      abandoned: this.abandoned.size,
+      ...this.poller.status(),
+    };
   }
 
   /**

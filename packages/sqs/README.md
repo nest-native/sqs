@@ -115,12 +115,13 @@ A handler without parameter decorators receives `(payload, context)`.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `concurrency` | `1` | messages held at once, from receive to settle |
+| `concurrency` | `1` | messages held at once, from receive to settle; batches, for a [batch handler](#batch-handlers) |
 | `maxMessages` | `10` | `MaxNumberOfMessages` per receive (1–10), capped by free slots |
 | `waitTimeSeconds` | `20` | the long poll (1–20; short polling is not supported) |
 | `receiveTimeoutMs` | `waitTimeSeconds × 1000 + 10 000` | the deadline of a receive; it is aborted and retried after it |
 | `visibilityTimeout` | the queue's | a per-receive `VisibilityTimeout`, in seconds |
 | `heartbeat` | on | extend held messages' visibility (`{ intervalSeconds, extendBySeconds }`), or `false` |
+| `handlerTimeoutMs` | none | how long a handler may run before its message is retried ([below](#handler-timeout)) |
 
 Set them per queue (`queues.<key>`), on `@SqsHandler(queue, options)`, or in
 `consumerDefaults`; the queue's configuration wins, then the decorator, then the
@@ -184,6 +185,62 @@ no source queue: to redrive it, name the destination.
 again, and an error thrown afterwards cannot retry it). `ctx.changeVisibility(s)`
 changes its visibility, counted from now, and stops the heartbeat for that
 message: its visibility is the handler's to keep from then on.
+
+### Handler timeout
+
+A handler that never returns holds its slot, and the heartbeat its message, for
+up to 12 hours. Give it a deadline, and pass `ctx.signal` to the I/O it does:
+
+```ts
+@SqsHandler('orders', { handlerTimeoutMs: 30_000 })
+async placed(@SqsMessage() order: OrderPlaced, @SqsCtx() ctx: SqsContext) {
+  await fetch(this.url, { method: 'POST', body: JSON.stringify(order), signal: ctx.signal });
+}
+```
+
+When the time runs out, `ctx.signal` aborts and the message goes to the error
+mapper with an `SqsHandlerTimeoutError`: by default it is retried after its
+backoff, and the consumer goes on. The deadline covers the guards, interceptors
+and pipes too. Exception filters do not see it, since they run inside the
+handler's pipeline.
+
+Nothing can stop a running promise. A handler that ignores the signal keeps
+running, next to its own retry, and counts as `abandoned` in the
+[consumer's status](#consumers-at-runtime). Nothing it does later through `ctx`
+touches the message.
+
+### Batch handlers
+
+With `batch: true` a handler takes every message of one receive, up to
+`maxMessages`, in one call:
+
+```ts
+@SqsHandler('orders', { batch: true })
+async placed(@SqsMessage() orders: OrderPlaced[], @SqsCtx() ctx: SqsBatchContext) {
+  const rejected = await this.orders.insertMany(orders, { signal: ctx.signal });
+  for (const { index, reason } of rejected) {
+    ctx.fail(ctx.messages[index], reason);
+  }
+}
+```
+
+- Returning deletes every message except the ones marked with `ctx.fail()`. The
+  value it returns means nothing.
+- `ctx.fail(message, error?)` takes an element of `ctx.messages`, which are in
+  the order of the payloads, or a message id. The error mapper decides about
+  that message, and by default it is retried after its backoff.
+- Throwing, or running out of time, deletes nothing: each message goes to the
+  error mapper on its own, with its own receive count.
+- `@SqsMessage()`, `@SqsAttributes()` and `@SqsRawMessage()` inject arrays.
+  Guards, interceptors, pipes and filters run once per batch, and a filter that
+  handles the error counts as a return. A pipe that rejects one payload rejects
+  the batch, so validate each payload in the handler when one bad message must
+  not hold the others.
+- `concurrency` counts batches. SQS returns what it has at once, so a batch is
+  often smaller than `maxMessages`.
+- On a FIFO queue, process each group in order and skip the rest of a group once
+  one of its messages failed. The messages after a retried one in its group are
+  delivered again after it, processed or not.
 
 ### FIFO queues
 
@@ -249,6 +306,52 @@ finishes this phase in every module before any `onApplicationShutdown` runs, so
 release the resources your handlers use there, not in `onModuleDestroy`.
 `shutdown.abortReceive: true` aborts the long poll instead of waiting for it.
 
+### Consumers at runtime
+
+`SqsConsumerRegistry` stops, starts and inspects consumers from code, for
+instance to pause one while a service it needs is down:
+
+```ts
+constructor(private readonly consumers: SqsConsumerRegistry) {}
+
+const orders = this.consumers.get('orders');
+await orders.stop();   // drains, as shutdown does
+await orders.start();
+orders.status();       // { state: 'running', concurrency: 5, held: 2, inFlight: 2, … }
+```
+
+`stopAll()`, `startAll()` and `getAll()` cover every consumer. `stop()` waits for
+the handlers in flight, so do not await it inside one of them. The status holds
+`state`, `concurrency`, `saturated` (every slot is taken), `held`, `inFlight`,
+`abandoned`, `lastReceiveAt`, `consecutiveReceiveFailures`, `lastReceiveError`
+and `stalled`.
+
+## Health check
+
+`SqsHealthIndicator` answers whether the queues respond and the consumers
+receive, in the shape `@nestjs/terminus` expects. The package does not depend on
+terminus:
+
+```ts
+@Get('health')
+@HealthCheck()
+check() {
+  return this.health.check([() => this.sqs.isHealthy('sqs', { queues: ['invoices'] })]);
+}
+```
+
+It asks SQS for the attributes of every consumed queue, and of the ones in
+`queues`, which is where you name the queues you only send to. An answer proves
+that SQS is reachable, the queue exists and the credentials work. It is `down`
+when:
+
+- a queue does not answer within `timeoutMs` (5 s), or answers with an error;
+- a consumer's last three receives failed, or one is stuck past its deadline;
+- there is nothing to check: no handler, and no `queues`.
+
+A busy consumer is not `down`, and neither is one you stopped. The result holds
+each queue's approximate message counts and its consumer's status.
+
 ## Producing
 
 ```ts
@@ -278,6 +381,56 @@ const results = await producer.sendBatch('orders', orders.map(body => ({ body })
 `@InjectSqsClient()` injects the default `SQSClient` (`SqsClients.get(name)` the
 named ones) for anything else: `PurgeQueue`, queue attributes,
 `StartMessageMoveTask`.
+
+## Transactional outbox
+
+`@nest-native/sqs/outbox` is a transport for the official
+[`@nestjs/outbox`](https://www.npmjs.com/package/@nestjs/outbox) `^1.0.0`, which
+stores messages in the transaction that writes your data and publishes them
+afterwards:
+
+```ts
+import { OutboxModule } from '@nestjs/outbox';
+import { SqsOutboxTransport } from '@nest-native/sqs/outbox';
+
+@Module({
+  imports: [
+    SqsModule.forRoot({ queues: { orders: 'orders.fifo' } }),
+    OutboxModule.forRoot({
+      transports: { sqs: SqsOutboxTransport({ queue: message => message.topic }) },
+    }),
+  ],
+})
+export class AppModule {}
+```
+
+- **`queue`** is a logical queue, or a function of the message. The default is
+  the message's topic.
+- **The body is the outbox's envelope**: `{ id, topic, key, headers, createdAt,
+  payload }`. `attributes: message => ({ … })` adds SQS attributes, 10 at most.
+- **On a FIFO queue** the message's key is the `groupId`, so the order the outbox
+  keeps per key goes on in SQS. A message without a key gets a group of its own.
+  A key SQS would refuse is replaced by its SHA-256. The message's id is the
+  `deduplicationId`, so SQS drops what the relay publishes again within 5
+  minutes.
+- **On a standard queue**, `fairQueues: true` sends the key as the `groupId`,
+  which opts into SQS fair queues.
+- **A message SQS can never accept** (too large, or with characters it refuses)
+  is dead-lettered at once. Every other failure is retried by the relay.
+
+Delivery is at least once, so deduplicate by the envelope's id where you consume:
+
+```ts
+constructor(private readonly inbox: OutboxInbox) {}
+
+@SqsHandler('orders')
+async placed(@SqsMessage() { id, payload }: OutboxEnvelope<OrderPlaced>, @SqsCtx() ctx: SqsContext) {
+  await this.inbox.process('billing', id, () => this.bill(payload), { signal: ctx.signal });
+}
+```
+
+If you register `SqsModule` with `isGlobal: false`, pass it in `OutboxModule`'s
+`imports`.
 
 ## Testing
 
@@ -322,6 +475,7 @@ test that moves the clock while a handler runs should wait for that handler.
   `sqs:ChangeMessageVisibility`, `sqs:GetQueueUrl` (queue names), and
   `sqs:GetQueueAttributes` for the bootstrap read (optional: without it, the
   consumer warns and uses its `visibilityTimeout` option).
+- Health check: `sqs:GetQueueAttributes` on every queue it checks.
 - Producer: `sqs:SendMessage`, `sqs:GetQueueUrl`.
 - Queues encrypted with a customer key: `kms:Decrypt`, and
   `kms:GenerateDataKey` for producers.
@@ -338,6 +492,8 @@ The batch operations need no permission of their own.
 | `region`, `sqs: new SQSClient()` | `client: { region }` or `client: existingClient` |
 | `batchSize` | `concurrency` (and `maxMessages`); the default stays 1 |
 | `waitTimeSeconds`, `visibilityTimeout` | the same names |
+| `handleMessageTimeout` | `handlerTimeoutMs` |
+| `@SqsMessageHandler(name, true)` | `@SqsHandler(name, { batch: true })`; mark the messages to retry with `ctx.fail()`, the returned value is not read |
 | `terminateVisibilityTimeout` | `retryBackoff` |
 | `heartbeatInterval` | `heartbeat: { intervalSeconds }`; on by default, within the 12-hour budget |
 | `suppressFifoWarning` | not needed: FIFO queues are consumed in order per message group |

@@ -8,6 +8,27 @@ package release is useful for users.
 
 ## Unreleased
 
+- **Node.js 22.12 or newer is required**, up from 22.0. NestJS 12 and
+  `@nestjs/outbox` already needed it: both are ESM-only, and older 22.x releases
+  cannot `require()` them.
+- **Batch handlers.** `@SqsHandler(queue, { batch: true })` takes every message
+  of one receive in one call. Returning deletes them, except the ones marked with
+  `ctx.fail(message, error?)`; an error or a timeout sends each message to the
+  error mapper on its own. On a FIFO queue, a retried message brings the later
+  ones of its group back after it.
+- **`handlerTimeoutMs`.** A handler that runs longer has its `ctx.signal` aborted
+  and its message sent to the error mapper with an `SqsHandlerTimeoutError`, and
+  the consumer goes on. There is no timeout by default, as before.
+- **`SqsConsumerRegistry`** stops, starts and inspects each consumer from code.
+- **`SqsHealthIndicator`** checks the consumed queues, and any others you name,
+  with a round trip to SQS, and reports each consumer's status. It fits
+  `@nestjs/terminus` without depending on it.
+- **`@nest-native/sqs/outbox`**: `SqsOutboxTransport` publishes the messages of
+  the official `@nestjs/outbox` (`^1.0.0`, an optional peer) to SQS, in order per
+  key and deduplicated on FIFO queues.
+- `ctx.changeVisibility()` called by a handler the shutdown drain had already
+  given up on no longer changes the message it released.
+
 ## 0.1.0 - 2026-12-24
 
 First release. Not in it yet, and planned for 0.2.0: batch handlers with partial

@@ -15,9 +15,11 @@ import { SQS_CONSUMER_METADATA, SQS_HANDLER_METADATA } from './constants';
 import { SqsConsumerMetadata, SqsHandlerMetadata, SqsModuleOptions } from './interfaces';
 import { SqsContextCreator, SqsHandlerContext } from './sqs-context-creator';
 import { resolveConsumerOptions } from './sqs-consumer-options';
+import { SqsConsumerRegistry } from './sqs-consumer-registry';
 import { SqsHandlerInvocation } from './sqs-dispatcher';
 import { createSqsEnhancerRuntime } from './sqs-enhancer-runtime.factory';
 import { defaultSqsErrorMapper } from './sqs-error-mapping';
+import { SqsHandlerRun } from './sqs-handler-run';
 import { Controller } from './sqs-params.resolver';
 import { SqsQueueConsumer } from './sqs-queue-consumer';
 import { ResolvedSqsQueue, SqsQueueRegistry } from './sqs-queue-registry';
@@ -71,7 +73,6 @@ const DEFAULT_DRAIN_TIMEOUT_MS = 20_000;
 export class SqsConsumerExplorer implements OnApplicationBootstrap, BeforeApplicationShutdown {
   private readonly logger = new Logger('SqsConsumer');
   private readonly contextCreator: SqsContextCreator;
-  private readonly consumers: SqsQueueConsumer[] = [];
 
   constructor(
     private readonly metadataScanner: MetadataScanner,
@@ -81,6 +82,7 @@ export class SqsConsumerExplorer implements OnApplicationBootstrap, BeforeApplic
     private readonly moduleRef: ModuleRef,
     @Inject(SQS_MODULE_OPTIONS) private readonly options: SqsModuleOptions,
     private readonly registry: SqsQueueRegistry,
+    private readonly consumers: SqsConsumerRegistry,
   ) {
     this.contextCreator = new SqsContextCreator(createSqsEnhancerRuntime(modulesContainer, applicationConfig));
   }
@@ -97,38 +99,46 @@ export class SqsConsumerExplorer implements OnApplicationBootstrap, BeforeApplic
     // Every handler's options are resolved, and validated, before any consumer starts.
     const resolved = prepared.map(({ handler, queue, queueVisibilityTimeout }) => ({
       queue,
-      run: handler.run,
+      handler,
       consumer: resolveConsumerOptions(
         [this.registry.options(handler.queueKey), handler.metadata.options, this.options.consumerDefaults ?? {}],
         queueVisibilityTimeout,
         handler.describe,
       ),
     }));
-    for (const { queue, run, consumer } of resolved) {
-      if (consumer.heartbeatOff) {
-        this.logger.warn(`The visibility heartbeat of "${queue.key}" is off: ${consumer.heartbeatOff}.`);
-      }
-      const queueConsumer = new SqsQueueConsumer({
-        queue,
-        consumer,
-        run,
-        errorMapper,
-        retryBackoff,
-        clock,
-        logger: this.logger,
-      });
-      this.consumers.push(queueConsumer);
-      queueConsumer.start();
-    }
-  }
-
-  async beforeApplicationShutdown(): Promise<void> {
-    const consumers = this.consumers.splice(0);
     const shutdown = {
       drainTimeoutMs: this.options.shutdown?.drainTimeoutMs ?? DEFAULT_DRAIN_TIMEOUT_MS,
       abortReceive: this.options.shutdown?.abortReceive ?? false,
     };
-    await Promise.all(consumers.map(consumer => consumer.stop(shutdown)));
+    for (const { queue, handler, consumer } of resolved) {
+      if (consumer.heartbeatOff) {
+        this.logger.warn(`The visibility heartbeat of "${queue.key}" is off: ${consumer.heartbeatOff}.`);
+      }
+      const abandoned = new Set<SqsHandlerRun>();
+      const { key, name, url, isFifo, client } = queue;
+      this.consumers.add({
+        queue: { key, name, url, isFifo, client },
+        handler: handler.describe,
+        shutdown,
+        create: () =>
+          new SqsQueueConsumer({
+            queue,
+            consumer,
+            batch: handler.metadata.options.batch ?? false,
+            abandoned,
+            run: handler.run,
+            errorMapper,
+            retryBackoff,
+            clock,
+            logger: this.logger,
+          }),
+      });
+    }
+    await this.consumers.startAll();
+  }
+
+  async beforeApplicationShutdown(): Promise<void> {
+    await this.consumers.shutdown();
   }
 
   /** Resolve every handler's queue, refusing two handlers on one queue. */

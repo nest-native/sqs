@@ -37,8 +37,9 @@ export class SqsContext {
     private readonly queue: SqsQueueInfo,
     private readonly message: SqsReceivedMessage,
     /**
-     * Aborts when the transport gives up on this message: at the end of the
-     * shutdown drain. Pass it to the I/O your handler does.
+     * Aborts when the transport gives up on this message: at
+     * `handlerTimeoutMs`, or at the end of the shutdown drain. Pass it to the
+     * I/O your handler does.
      */
     readonly signal: AbortSignal,
     private readonly control: SqsMessageControl,

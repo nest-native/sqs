@@ -15,8 +15,8 @@ details hidden behind it. The bar: feel like a first-class Nest transport, drive
   `@aws-sdk/client-sqs` through its own driver seam (`driver.ts`).
 - Decorator-first, OOP, heavy use of NestJS DI.
 - Current stabilization support line:
-  - Node.js `>=22` (`>=22.12` on the NestJS 12 end: 12 is ESM-only and
-    `require(esm)` is behind a flag before 22.12.0; `engines` stays `>=22`)
+  - Node.js `>=22.12`: NestJS 12 and `@nestjs/outbox` are ESM-only, and
+    `require(esm)` is behind a flag before 22.12.0. A CI leg tests on 22.12.0
   - NestJS `^11.0.0 || ^12.0.0`
   - `@aws-sdk/client-sqs` `^3.600.0` — the floor of `@ssut/nestjs-sqs` 3.0.1,
     so migrating needs no SDK upgrade
@@ -51,6 +51,13 @@ details hidden behind it. The bar: feel like a first-class Nest transport, drive
   `@InjectSqsClient()` and `SqsClients.get(name)` for the raw clients.
 - Errors: `errorMapper` returns `'retry'` or `'delete'`; `retryBackoff` spaces
   retries out; `toDeadLetterMessage(context)` is the dead-letter primitive.
+- Batch handlers: `@SqsHandler(queue, { batch: true })`, `SqsBatchContext` with
+  `messages`, `signal` and `fail(message, error?)`.
+- `handlerTimeoutMs` and `SqsHandlerTimeoutError`.
+- Runtime: `SqsConsumerRegistry` (`get`, `getAll`, `startAll`, `stopAll`), whose
+  handles have `start`, `stop` and `status`; `SqsHealthIndicator.isHealthy()`.
+- Outbox: `@nest-native/sqs/outbox` exports `SqsOutboxTransport`. The main entry
+  point never imports it, because `@nestjs/outbox` is an optional, ESM-only peer.
 - Testing: `@nest-native/sqs/testing` exports `InMemorySqs`, `VirtualClock` and
   `SqsTestModule`.
 - A migration path from `@ssut/nestjs-sqs` must exist and stay current.
@@ -66,9 +73,9 @@ details hidden behind it. The bar: feel like a first-class Nest transport, drive
 - 0.1.0, milestone 2: FIFO per-group ordering, with retry-then-release
   and FIFO queues in `InMemorySqs` (group locking, the deduplication window,
   sequence numbers), and the visibility heartbeat.
-- 0.2.0 (planned): batch handlers with partial failures, the handler
-  timeout, `SqsConsumerRegistry`, the health indicator, the `/outbox` transport
-  for `@nestjs/outbox`, the samples and the documentation site.
+- 0.2.0: batch handlers with partial failures, the handler timeout,
+  `SqsConsumerRegistry`, the health indicator, and the `/outbox` transport for
+  `@nestjs/outbox`. The samples and the documentation site come later.
 - Neither ships: an explicit dead-letter move (the redrive policy is the
   dead-letter mechanism; the recipe below is the documented pattern), the SQS
   Extended Client (S3 payloads), automatic coalescing of `send()` calls, queue
@@ -122,10 +129,21 @@ Each is enforced by a test; a change to one updates its test in the same PR.
    behind their group), drain (bounded by `drainTimeoutMs`), release what is
    still running, flush every pending settle — all inside
    `beforeApplicationShutdown`.
-10. The in-memory SQS refuses every argument SQS refuses, with SQS's error code.
+10. A failure always reaches the error mapper one message at a time, with that
+    message's `SqsContext`: in a batch, for each message marked with `ctx.fail()`
+    or for all of them when the handler threw or timed out. On a FIFO queue, once
+    a message of a batch is retried, the later messages of its group are
+    released after its new visibility is set, never deleted.
+11. The transport settles a message once. Whatever a handler it stopped waiting
+    for (a timeout, or the drain) does afterwards through its context changes
+    nothing, and the handler counts as `abandoned` until it finishes.
+12. The health check never reports `up` without evidence: with nothing to check it
+    is `down`, and a cached queue URL is not a check. A busy consumer, or one
+    stopped on purpose, is not `down`.
+13. The in-memory SQS refuses every argument SQS refuses, with SQS's error code.
     A new driver argument gets a case in the semantics contract, which runs
     against both `InMemorySqs` and the real endpoint, in the same PR.
-11. The published package keeps `"dependencies": {}`.
+14. The published package keeps `"dependencies": {}`.
 
 ### 6. Non-Negotiable Style & Patterns
 

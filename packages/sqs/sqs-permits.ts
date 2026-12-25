@@ -1,8 +1,8 @@
 /**
  * The capacity of one consumer: one permit per message it holds, from receive
- * to settle. The poller takes permits before it receives and asks SQS for no
- * more messages than it holds permits for, so a received message always has a
- * slot to run in.
+ * to settle, or per batch for a batch handler. The poller takes permits before
+ * it receives and asks SQS for no more messages than it holds permits for, so a
+ * received message always has a slot to run in.
  *
  * @internal
  */

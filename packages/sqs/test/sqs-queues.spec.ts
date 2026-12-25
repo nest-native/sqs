@@ -213,6 +213,7 @@ describe('resolveConsumerOptions', () => {
       receiveTimeoutMs: 30_000,
       visibilityTimeout: undefined,
       effectiveVisibilityTimeout: undefined,
+      handlerTimeoutMs: undefined,
       heartbeat: undefined,
       heartbeatOff:
         "the visibility timeout is unknown (the queue's attributes could not be read and visibilityTimeout " +
@@ -231,6 +232,7 @@ describe('resolveConsumerOptions', () => {
         receiveTimeoutMs: 15_000,
         visibilityTimeout: 60,
         effectiveVisibilityTimeout: 60,
+        handlerTimeoutMs: undefined,
         heartbeat: { intervalSeconds: 30, extendBySeconds: 60 },
         heartbeatOff: undefined,
       },

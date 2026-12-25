@@ -12,7 +12,8 @@ import { SqsRetryBackoffOptions } from './sqs-retry-backoff';
  */
 export interface SqsConsumerOptions {
   /**
-   * How many messages this consumer holds at once, from receive to settle. A
+   * How many messages this consumer holds at once, from receive to settle; for
+   * a batch handler, how many batches. A
    * receive never asks for more messages than there are free slots, so no
    * message waits in memory while its visibility timeout runs.
    *
@@ -71,6 +72,23 @@ export interface SqsConsumerOptions {
    * @default {} (on, with the defaults of {@link SqsHeartbeatOptions})
    */
   heartbeat?: SqsHeartbeatOptions | false;
+
+  /**
+   * How long a handler may run, in milliseconds, its guards, interceptors and
+   * pipes included. When it runs out, the context's `signal` aborts and the
+   * message goes to the error mapper with an `SqsHandlerTimeoutError`, so by
+   * default it is retried after its backoff, and the consumer goes on.
+   *
+   * Nothing can stop a promise: a handler that ignores `signal` keeps running
+   * next to the retry, and the consumer's status counts it as `abandoned`. Pass
+   * `signal` to the I/O your handler does.
+   *
+   * Unset, a handler that never returns holds its slot, and the heartbeat its
+   * message, for up to 12 hours.
+   *
+   * @default no timeout
+   */
+  handlerTimeoutMs?: number;
 }
 
 /**
@@ -233,7 +251,16 @@ export interface SqsModuleAsyncOptions extends Pick<ModuleMetadata, 'imports'> {
 }
 
 /** Options accepted by {@link SqsHandler}: code-level consumer defaults. */
-export type SqsHandlerOptions = SqsConsumerOptions;
+export interface SqsHandlerOptions extends SqsConsumerOptions {
+  /**
+   * Take every message of one receive (up to `maxMessages`) in one call:
+   * `@SqsMessage()` injects the array of payloads, and `@SqsCtx()` an
+   * `SqsBatchContext`, whose `fail()` marks the messages to retry.
+   *
+   * @default false
+   */
+  batch?: boolean;
+}
 
 /** Metadata stored on an `@SqsHandler` method. */
 export interface SqsHandlerMetadata {

@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-sqs": "3.1197.0",
-    "@nest-native/sqs": "0.2.0",
+    "@nest-native/sqs": "0.2.1",
     "@nestjs/common": "12.7.4",
     "@nestjs/core": "12.7.4",
     "reflect-metadata": "0.2.2",

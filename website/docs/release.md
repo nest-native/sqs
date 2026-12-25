@@ -1,6 +1,6 @@
 # Release Guide
 
-The current published version is `0.2.0`. `release:check` fails when this line, or
+The current published version is `0.2.1`. `release:check` fails when this line, or
 the status line of either README, differs from `packages/sqs/package.json`.
 
 1. Move the `Unreleased` entries of `CHANGELOG.md` under the new version.

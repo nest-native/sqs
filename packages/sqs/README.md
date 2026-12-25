@@ -3,7 +3,7 @@
 Decorator-first NestJS integration for Amazon SQS, built directly on
 `@aws-sdk/client-sqs`.
 
-> **Status: `0.2.0` (`0.x`)**. Minor versions may change the API until `1.0.0`;
+> **Status: `0.2.1` (`0.x`)**. Minor versions may change the API until `1.0.0`;
 > the changelog says what to do when one does.
 
 ```bash

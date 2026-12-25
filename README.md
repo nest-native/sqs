@@ -8,16 +8,14 @@
 </p>
 
 > [!NOTE]
-> **Status: `0.1.0` (`0.x`)**. In this release: the module
-> (`SqsModule.forRoot()` / `forRootAsync()` / `forFeature()`), logical queues
-> and named clients, `@SqsHandler` with the full Nest enhancer pipeline, the
-> parameter decorators, error mapping with a receive-count retry backoff, FIFO
-> queues with per-group ordering, the visibility heartbeat, graceful shutdown,
-> `SqsProducerService`, and the testing utilities (`InMemorySqs`, FIFO queues
-> included, `VirtualClock`, `SqsTestModule`). Planned for `0.2.0`: batch
-> handlers, the handler timeout, the consumer registry, the health indicator and
-> the `@nestjs/outbox` transport. The published package keeps
-> `"dependencies": {}`.
+> **Status: `0.2.0` (`0.x`)**. In this release: the module (`forRoot`,
+> `forRootAsync`, `forFeature`, named clients), `@SqsHandler` consumers with the
+> full enhancer pipeline, FIFO ordering and the visibility heartbeat, batch
+> handlers, the handler timeout, the producer, retry backoff, graceful shutdown,
+> the consumer registry, the health check, the `@nestjs/outbox` transport, and
+> the testing entry point (an in-memory SQS with FIFO queues included,
+> `VirtualClock`, `SqsTestModule`). Planned next: the samples and the
+> documentation site.
 
 ## What This Is
 

@@ -21,8 +21,10 @@ details hidden behind it. The bar: feel like a first-class Nest transport, drive
   - `@aws-sdk/client-sqs` `^3.600.0` — the floor of `@ssut/nestjs-sqs` 3.0.1,
     so migrating needs no SDK upgrade
 - **Peer majors are widened, never swapped.** A new peer major widens the
-  published range; the devDependency and the lockfile stay on the older major,
-  and a dedicated CI leg installs the newer one with `--no-save`. Both ends of
+  published range; the devDependency and the lockfile test one end (NestJS 12
+  since 2026-12-24), and dedicated CI legs install the other with `--no-save`
+  (`11 floor`, `11 latest`). NestJS 11 stays in the range for as long as NestJS
+  patches it. Both ends of
   every range are tested claims.
 - The `@aws-sdk/client-sqs` range is tested at both ends: the lockfile version,
   and the exact floor (`3.600.0`) in its own CI leg.
@@ -55,19 +57,19 @@ details hidden behind it. The bar: feel like a first-class Nest transport, drive
 
 ### 3. First-Version Scope Discipline
 
-- Milestone 1 (built): the module, logical queues and named clients, the driver
+- 0.1.0, milestone 1: the module, logical queues and named clients, the driver
   seam, `@SqsHandler` and the parameter decorators through the full enhancer
   pipeline, the poller with capacity-gated receives and a deadline,
   return-deletes, the error mapper and the receive-count backoff, the bootstrap
   attribute read, the producer, `/testing`, the semantics contract, and graceful
   shutdown.
-- Milestone 2 (built so far): FIFO per-group ordering, with retry-then-release
+- 0.1.0, milestone 2: FIFO per-group ordering, with retry-then-release
   and FIFO queues in `InMemorySqs` (group locking, the deduplication window,
   sequence numbers), and the visibility heartbeat.
-- Milestone 2 (planned): batch handlers with partial failures, the handler
+- 0.2.0 (planned): batch handlers with partial failures, the handler
   timeout, `SqsConsumerRegistry`, the health indicator, the `/outbox` transport
   for `@nestjs/outbox`, the samples and the documentation site.
-- v0.1 does NOT ship: an explicit dead-letter move (the redrive policy is the
+- Neither ships: an explicit dead-letter move (the redrive policy is the
   dead-letter mechanism; the recipe below is the documented pattern), the SQS
   Extended Client (S3 payloads), automatic coalescing of `send()` calls, queue
   provisioning, a Lambda adapter, SNS envelope unwrapping, several handlers per

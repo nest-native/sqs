@@ -3,9 +3,9 @@
 Decorator-first NestJS integration for Amazon SQS, built directly on
 `@aws-sdk/client-sqs`.
 
-> **Status: `0.1.0` (`0.x`)**, in development and not yet published. Batch
-> handlers, the handler timeout, the health indicator and the `@nestjs/outbox`
-> transport are the next milestone.
+> **Status: `0.1.0` (`0.x`)**. Batch handlers, the handler timeout, the consumer
+> registry, the health indicator and the `@nestjs/outbox` transport are not in
+> this release; they are planned for `0.2.0`.
 
 ```bash
 npm i @nest-native/sqs @aws-sdk/client-sqs

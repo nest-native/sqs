@@ -8,15 +8,16 @@
 </p>
 
 > [!NOTE]
-> **Status: `0.1.0` (`0.x`)**, in development and not yet published. Built so
-> far: the module (`SqsModule.forRoot()` / `forRootAsync()` / `forFeature()`),
-> logical queues and named clients, `@SqsHandler` with the full Nest enhancer
-> pipeline, the parameter decorators, error mapping with a receive-count retry
-> backoff, FIFO queues with per-group ordering, the visibility heartbeat,
-> graceful shutdown, `SqsProducerService`, and the testing utilities
-> (`InMemorySqs`, FIFO queues included, `VirtualClock`, `SqsTestModule`). Batch
-> handlers, the handler timeout, the health indicator and the `@nestjs/outbox`
-> transport follow. The published package keeps `"dependencies": {}`.
+> **Status: `0.1.0` (`0.x`)**. In this release: the module
+> (`SqsModule.forRoot()` / `forRootAsync()` / `forFeature()`), logical queues
+> and named clients, `@SqsHandler` with the full Nest enhancer pipeline, the
+> parameter decorators, error mapping with a receive-count retry backoff, FIFO
+> queues with per-group ordering, the visibility heartbeat, graceful shutdown,
+> `SqsProducerService`, and the testing utilities (`InMemorySqs`, FIFO queues
+> included, `VirtualClock`, `SqsTestModule`). Planned for `0.2.0`: batch
+> handlers, the handler timeout, the consumer registry, the health indicator and
+> the `@nestjs/outbox` transport. The published package keeps
+> `"dependencies": {}`.
 
 ## What This Is
 
@@ -142,8 +143,8 @@ recipe, the producer, emulators, and testing:
 - build and typecheck on Node.js 22 and 24; tests on Node.js 22
 - coverage with `c8`, enforced at 100% for statements, branches, functions and lines
 - cognitive complexity enforced with Biome, threshold `15`
-- a NestJS matrix that installs each end of the peer range (`11.0.0` and `^12`),
-  and an SDK leg at the `@aws-sdk/client-sqs` floor (`3.600.0`)
+- a NestJS matrix that installs the 11 line (`11.0.0`, and the newest `^11`) on
+  top of the default NestJS 12 install, and an SDK leg at the `@aws-sdk/client-sqs` floor (`3.600.0`)
 - package tarball validation, README link and version checks, and an audit of
   the published supply chain
 - a real-backend job against ElasticMQ that runs the semantics contract and a

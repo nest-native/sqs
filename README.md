@@ -8,7 +8,7 @@
 </p>
 
 > [!NOTE]
-> **Status: `0.2.0` (`0.x`)**. In this release: the module (`forRoot`,
+> **Status: `0.2.1` (`0.x`)**. In this release: the module (`forRoot`,
 > `forRootAsync`, `forFeature`, named clients), `@SqsHandler` consumers with the
 > full enhancer pipeline, FIFO ordering and the visibility heartbeat, batch
 > handlers, the handler timeout, the producer, retry backoff, graceful shutdown,

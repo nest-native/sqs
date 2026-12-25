@@ -1,6 +1,6 @@
 {
   "name": "@nest-native/sqs",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Decorator-first NestJS integration for Amazon SQS, built directly on @aws-sdk/client-sqs",
   "keywords": [
     "nestjs",

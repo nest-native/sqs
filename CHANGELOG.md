@@ -8,6 +8,8 @@ package release is useful for users.
 
 ## Unreleased
 
+## 0.2.1 - 2026-12-25
+
 - **A documentation site**, [nest-native.dev/sqs](https://nest-native.dev/sqs/),
   and seven samples that run in memory. The reference text of the package README
   moved to the site.

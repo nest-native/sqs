@@ -256,6 +256,9 @@ jobs:
       - name: Build the package against NestJS ${{ matrix.nest.label }}
         run: npm run build --workspace @nest-native/sqs
 
+      - name: Run the samples against NestJS ${{ matrix.nest.label }}
+        run: npm run ci:sample
+
   node-floor:
     name: Node 22.12.0 floor compatibility
     runs-on: ubuntu-latest
@@ -321,6 +324,41 @@ jobs:
 
       - name: Audit production supply chain
         run: npm run security:audit
+
+  samples:
+    name: Sample validation
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build package
+        run: npm run build --workspace @nest-native/sqs
+
+      - name: Type-check and run every sample
+        run: npm run ci:sample
+
+  docs-site:
+    name: Docusaurus build
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Install docs website dependencies
+        run: npm --prefix website ci
+
+      - name: Build docs site
+        run: npm --prefix website run build
 
   integration:
     name: Real-backend integration (ElasticMQ ${{ matrix.elasticmq }}, SDK ${{ matrix.sdk.label }})

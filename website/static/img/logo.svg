@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200" role="img" aria-label="@nest-native/sqs">
+  <rect width="200" height="200" rx="24" fill="#0f766e"/>
+  <rect x="34" y="72" width="28" height="56" rx="6" fill="#ffffff" fill-opacity="0.45"/>
+  <rect x="72" y="72" width="28" height="56" rx="6" fill="#ffffff" fill-opacity="0.7"/>
+  <rect x="110" y="72" width="28" height="56" rx="6" fill="#ffffff"/>
+  <path d="M150 82 168 100 150 118" fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

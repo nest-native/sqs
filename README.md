@@ -14,8 +14,9 @@
 > handlers, the handler timeout, the producer, retry backoff, graceful shutdown,
 > the consumer registry, the health check, the `@nestjs/outbox` transport, and
 > the testing entry point (an in-memory SQS with FIFO queues included,
-> `VirtualClock`, `SqsTestModule`). Planned next: the samples and the
-> documentation site.
+> `VirtualClock`, `SqsTestModule`). Read the
+> [documentation](https://nest-native.dev/sqs/), or run one of the
+> [samples](sample/README.md).
 
 ## What This Is
 
@@ -133,14 +134,15 @@ Call `app.enableShutdownHooks()` so a `SIGTERM` drains the consumers.
 > queue (or in `consumerDefaults`) when your handlers can run in parallel; a
 > receive then asks for up to `min(10, free slots)` messages.
 
-The package README covers the options, the error mapper and the dead-letter
-recipe, batch handlers, the health check, the outbox transport, the producer,
-emulators, and testing:
-[packages/sqs/README.md](packages/sqs/README.md).
+The [documentation](https://nest-native.dev/sqs/) covers the options, errors and
+retries, FIFO and batch handlers, the health check, the outbox transport, testing,
+and the [migration from `@ssut/nestjs-sqs`](https://nest-native.dev/sqs/docs/migration/).
 
 ## Repository Layout
 
 - [`packages/sqs`](packages/sqs): the `@nest-native/sqs` package
+- [`sample`](sample/README.md): a showcase and six focused applications, run in CI
+- [`website`](website/docs/introduction.md): the documentation site
 - [`scripts`](scripts): coverage, complexity, release-check and integration helpers
 - [`GUIDELINES_NEST_SQS.md`](GUIDELINES_NEST_SQS.md): the project constitution
 - [`CHANGELOG.md`](CHANGELOG.md), [`SECURITY.md`](SECURITY.md)
@@ -152,6 +154,8 @@ emulators, and testing:
 - cognitive complexity enforced with Biome, threshold `15`
 - a NestJS matrix that installs the 11 line (`11.0.0`, and the newest `^11`) on
   top of the default NestJS 12 install, and an SDK leg at the `@aws-sdk/client-sqs` floor (`3.600.0`)
+- every sample type-checked and run, on NestJS 11 and 12, and a build of the
+  documentation site
 - package tarball validation, README link and version checks, and an audit of
   the published supply chain
 - a real-backend job against ElasticMQ that runs the semantics contract and a

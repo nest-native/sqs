@@ -7,6 +7,7 @@ const markdownFiles = [
   'packages/sqs/README.md',
   ...collectMarkdownFiles('docs'),
   ...collectMarkdownFiles('website/docs'),
+  ...collectMarkdownFiles('sample'),
 ];
 const markdownLinkPattern = /\[[^\]]+\]\(([^)]+)\)/g;
 const failures = [];
@@ -62,7 +63,7 @@ function collectMarkdownFiles(directory) {
   return fs.readdirSync(absoluteDirectory, { withFileTypes: true }).flatMap(entry => {
     const relativePath = path.join(directory, entry.name);
     if (entry.isDirectory()) {
-      return collectMarkdownFiles(relativePath);
+      return entry.name === 'node_modules' ? [] : collectMarkdownFiles(relativePath);
     }
     return entry.isFile() && entry.name.endsWith('.md') ? [relativePath] : [];
   });

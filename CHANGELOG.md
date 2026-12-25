@@ -8,6 +8,9 @@ package release is useful for users.
 
 ## Unreleased
 
+- **A documentation site**, [nest-native.dev/sqs](https://nest-native.dev/sqs/),
+  and seven samples that run in memory. The reference text of the package README
+  moved to the site.
 - **The `@aws-sdk/client-sqs` peer range is `^3.600.0` again**, as the README
   says. 0.1.0 and 0.2.0 were published asking for `^3.1193.0`, so installing them
   next to an older SDK failed with a peer conflict or added a second copy. The

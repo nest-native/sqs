@@ -28,6 +28,9 @@ details hidden behind it. The bar: feel like a first-class Nest transport, drive
   every range are tested claims.
 - The `@aws-sdk/client-sqs` range is tested at both ends: the lockfile version,
   and the exact floor (`3.600.0`) in its own CI leg.
+- An update bot never moves a published peer range. Dependabot runs with
+  `versioning-strategy: increase-if-necessary`, and `release:check:peer-ranges`
+  fails when `peerDependencies` and the README's compatibility table differ.
 - Full integration with the NestJS enhancer pipeline is NON-NEGOTIABLE:
   `@UseGuards`, `@UseInterceptors`, `@UsePipes` and `@UseFilters` work on
   handler methods, global enhancers apply, and request-scoped providers are

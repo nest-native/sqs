@@ -2,7 +2,9 @@ import { DynamicModule, Module, Provider, Type } from '@nestjs/common';
 import { DiscoveryModule } from '@nestjs/core';
 import { SqsModuleAsyncOptions, SqsModuleOptions } from './interfaces';
 import { SqsClients } from './sqs-clients';
+import { SqsConsumerRegistry } from './sqs-consumer-registry';
 import { SqsConsumerExplorer } from './sqs-consumer.explorer';
+import { SqsHealthIndicator } from './sqs-health.indicator';
 import { SqsProducerService } from './sqs-producer.service';
 import { SqsQueueRegistry } from './sqs-queue-registry';
 import { SQS_CLIENT, SQS_MODULE_OPTIONS } from './tokens';
@@ -70,10 +72,20 @@ function coreProviders(): Provider[] {
       inject: [SQS_MODULE_OPTIONS, SqsClients],
     },
     SqsProducerService,
+    SqsConsumerRegistry,
     SqsConsumerExplorer,
+    SqsHealthIndicator,
   ];
 }
 
 function exportedProviders(): Provider[] | DynamicModule['exports'] {
-  return [SQS_MODULE_OPTIONS, SqsClients, SQS_CLIENT, SqsQueueRegistry, SqsProducerService];
+  return [
+    SQS_MODULE_OPTIONS,
+    SqsClients,
+    SQS_CLIENT,
+    SqsQueueRegistry,
+    SqsProducerService,
+    SqsConsumerRegistry,
+    SqsHealthIndicator,
+  ];
 }

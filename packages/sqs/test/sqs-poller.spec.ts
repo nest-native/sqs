@@ -15,7 +15,9 @@ interface PendingReceive {
 }
 
 /** A poller over a driver whose receives the test answers one by one. */
-function harness(options: { concurrency?: number; maxMessages?: number; isFifo?: boolean } = {}) {
+function harness(
+  options: { concurrency?: number; maxMessages?: number; isFifo?: boolean; ignoresAbort?: boolean } = {},
+) {
   const clock = new VirtualClock(0);
   const logger = createRecordingLogger();
   const receives: PendingReceive[] = [];
@@ -29,6 +31,9 @@ function harness(options: { concurrency?: number; maxMessages?: number; isFifo?:
         reject: pending.reject,
       };
       callOptions?.signal?.addEventListener('abort', () => {
+        if (options.ignoresAbort) {
+          return;
+        }
         const error = new Error('Request aborted');
         error.name = 'AbortError';
         pending.reject(error);
@@ -57,7 +62,8 @@ function harness(options: { concurrency?: number; maxMessages?: number; isFifo?:
     permits,
     clock,
     logger,
-    dispatch: message => dispatched.push(message),
+    dispatch: messages => dispatched.push(...messages),
+    batch: false,
     release: messages => released.push(messages),
   });
   return { clock, logger, receives, permits, dispatched, released, poller };
@@ -99,6 +105,24 @@ describe('SqsPoller', () => {
     receives[2].resolve([]);
     await flush();
     await poller.stop(true);
+  });
+
+  it('reports a receive that ignores its deadline as stalled, until it ends', async () => {
+    const { clock, receives, poller } = harness({ ignoresAbort: true });
+    assert.equal(poller.status().stalled, false);
+    poller.start();
+    await flush();
+    await clock.advance(60_000);
+    assert.equal(receives[0].signal?.aborted, true);
+    assert.equal(poller.status().stalled, false, 'an aborted receive gets time to end');
+    await clock.advance(1);
+    assert.equal(poller.status().stalled, true);
+    receives[0].resolve([]);
+    await flush();
+    assert.equal(poller.status().stalled, false);
+    const stopped = poller.stop(true);
+    receives[1].resolve([]);
+    await stopped;
   });
 
   it('caps a receive at maxMessages', async () => {

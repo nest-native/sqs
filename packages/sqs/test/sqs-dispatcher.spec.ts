@@ -14,13 +14,13 @@ import { createFakeDriver, createRecordingLogger, deferred, FakeDriver, flush, r
 const QUEUE = { key: 'orders', name: 'orders', url: 'https://q/orders', isFifo: false, client: 'default' };
 const FIFO_QUEUE = { key: 'ledger', name: 'ledger.fifo', url: 'https://q/ledger.fifo', isFifo: true, client: 'default' };
 
-interface HarnessOverrides extends Partial<SqsDispatcherOptions> {
+interface HarnessOverrides extends Partial<SqsDispatcherOptions<SqsContext>> {
   driver?: FakeDriver;
   /** Turn the visibility heartbeat on, on the harness's clock and settler. */
   heartbeatTiming?: { intervalSeconds: number; extendBySeconds: number };
 }
 
-function harness(run: (invocation: SqsHandlerInvocation) => Promise<unknown>, overrides: HarnessOverrides = {}) {
+function harness(run: (invocation: SqsHandlerInvocation<SqsContext>) => Promise<unknown>, overrides: HarnessOverrides = {}) {
   const { driver: givenDriver, heartbeatTiming, ...options } = overrides;
   const queue = options.queue ?? QUEUE;
   const clock = new VirtualClock(0);
@@ -40,6 +40,7 @@ function harness(run: (invocation: SqsHandlerInvocation) => Promise<unknown>, ov
     clock,
     logger,
     random: () => 0,
+    abandoned: new Set(),
     heartbeat,
     ...options,
   });
@@ -48,7 +49,7 @@ function harness(run: (invocation: SqsHandlerInvocation) => Promise<unknown>, ov
 
 function deliver(dispatcher: SqsDispatcher, permits: SqsPermits, id: string, receiveCount = 1): void {
   permits.take(1);
-  dispatcher.dispatch(receivedMessage(id, `{"id":"${id}"}`, receiveCount));
+  dispatcher.dispatch([receivedMessage(id, `{"id":"${id}"}`, receiveCount)]);
 }
 
 describe('SqsDispatcher', () => {
@@ -58,11 +59,11 @@ describe('SqsDispatcher', () => {
       seen.push(payload, context.getMessageId());
     });
     deliver(dispatcher, permits, 'a');
-    assert.equal(dispatcher.size, 1);
+    assert.equal(dispatcher.held, 1);
     await flush();
     assert.deepEqual(seen, [{ id: 'a' }, 'a']);
     assert.deepEqual(driver.deletes[0].entries, [{ id: '0', receiptHandle: 'handle-a' }]);
-    assert.equal(dispatcher.size, 0);
+    assert.equal(dispatcher.held, 0);
     assert.equal(permits.available, 5);
   });
 
@@ -328,7 +329,7 @@ function fifoHarness(overrides: HarnessOverrides = {}) {
   );
   const deliverFifo = (id: string, group: string | undefined, receiveCount = 1) => {
     setup.permits.take(1);
-    setup.dispatcher.dispatch(fifoMessage(id, group, receiveCount));
+    setup.dispatcher.dispatch([fifoMessage(id, group, receiveCount)]);
   };
   const finish = async (id: string) => {
     gate(id).resolve();
@@ -353,7 +354,7 @@ describe('SqsDispatcher on a FIFO queue', () => {
     deliverFifo('a3', 'a');
     await flush();
     assert.deepEqual(started, ['a1', 'b1']);
-    assert.equal(dispatcher.size, 4, 'the waiting messages are held too');
+    assert.equal(dispatcher.held, 4, 'the waiting messages are held too');
     assert.equal(permits.available, 1, 'each held message keeps its permit, waiting or running');
 
     await finish('b1');
@@ -367,7 +368,7 @@ describe('SqsDispatcher on a FIFO queue', () => {
     assert.deepEqual(started, ['a1', 'b1', 'a2', 'a3']);
     assert.deepEqual(deleted(), ['handle-b1', 'handle-a1', 'handle-a2', 'handle-a3']);
     assert.equal(permits.available, 5);
-    assert.equal(dispatcher.size, 0);
+    assert.equal(dispatcher.held, 0);
   });
 
   it('starts the next message of a group only once its predecessor is deleted', async () => {
@@ -399,7 +400,7 @@ describe('SqsDispatcher on a FIFO queue', () => {
     await finish('a1');
     assert.deepEqual(started, ['a1'], 'a1 is still in SQS, so nothing of its group may overtake it');
     assert.deepEqual(changes(), [['handle-a2:0', 'handle-a3:0']]);
-    assert.equal(dispatcher.size, 0);
+    assert.equal(dispatcher.held, 0);
     assert.equal(permits.available, 5);
   });
 
@@ -421,7 +422,7 @@ describe('SqsDispatcher on a FIFO queue', () => {
     );
     for (const id of ['a1', 'a2']) {
       permits.take(1);
-      dispatcher.dispatch(fifoMessage(id, 'a'));
+      dispatcher.dispatch([fifoMessage(id, 'a')]);
     }
     await flush();
     assert.deepEqual(started, ['a1']);
@@ -430,7 +431,7 @@ describe('SqsDispatcher on a FIFO queue', () => {
       driver.changes.map(call => call.entries.map(entry => `${entry.receiptHandle}:${entry.visibilityTimeout}`)),
       [['handle-a2:0']],
     );
-    assert.equal(dispatcher.size, 0);
+    assert.equal(dispatcher.held, 0);
   });
 
   it('on a retry, sets the backoff first, then releases the messages held behind it, giving their permits back', async () => {
@@ -534,7 +535,7 @@ describe('SqsDispatcher on a FIFO queue', () => {
     );
     for (const id of ['a1', 'a2']) {
       manual.permits.take(1);
-      manual.dispatcher.dispatch(fifoMessage(id, 'a'));
+      manual.dispatcher.dispatch([fifoMessage(id, 'a')]);
     }
     await flush();
     assert.deepEqual(started, ['a1', 'a2']);
@@ -572,7 +573,7 @@ describe('SqsDispatcher on a FIFO queue', () => {
     assert.deepEqual(started, ['a1', 'b1'], 'nothing new started once the waiting messages were released');
     assert.deepEqual(deleted(), ['handle-a1', 'handle-b1']);
     assert.equal(permits.available, 5);
-    assert.equal(dispatcher.size, 0);
+    assert.equal(dispatcher.held, 0);
   });
 
   it('has nothing to release when no message is waiting', async () => {
@@ -649,7 +650,7 @@ describe('SqsDispatcher with the visibility heartbeat', () => {
       ['b1', 'b'],
     ]) {
       permits.take(1);
-      dispatcher.dispatch(fifoMessage(id, group));
+      dispatcher.dispatch([fifoMessage(id, group)]);
     }
     await flush();
     await clock.advance(30_000);
@@ -668,7 +669,7 @@ describe('SqsDispatcher with the visibility heartbeat', () => {
   it('extends a message that came without a MessageId like any other', async () => {
     const { clock, permits, dispatcher, finish, changes } = fifoHarness({ heartbeatTiming });
     permits.take(1);
-    dispatcher.dispatch({ ReceiptHandle: 'handle-anonymous', Body: '{}', Attributes: { MessageGroupId: 'a' } });
+    dispatcher.dispatch([{ ReceiptHandle: 'handle-anonymous', Body: '{}', Attributes: { MessageGroupId: 'a' } }]);
     await flush();
     await clock.advance(10_000);
     assert.deepEqual(changes().flat(), ['handle-anonymous:30']);

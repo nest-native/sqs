@@ -54,6 +54,13 @@ path from it.
 - **No silent stalls.** Every long poll runs under a deadline (the SDK sets no
   request timeout of its own), failed receives back off and retry, and a receive
   never asks for more messages than the consumer has room for.
+- **Batches with partial failures.** A `{ batch: true }` handler takes a whole
+  receive; `ctx.fail()` marks the messages to retry and the rest are deleted.
+- **Handlers that cannot hang a consumer.** `handlerTimeoutMs` aborts the
+  handler's signal, retries its message and goes on.
+- **A health check that asks SQS**, and a registry to stop, start and inspect
+  each consumer from code.
+- **A transport for `@nestjs/outbox`**, at `@nest-native/sqs/outbox`.
 - **Graceful shutdown.** Stop receiving, release what the last poll returned
   and what waits behind a FIFO group, drain what is running, release what
   outlives the drain — before any `onApplicationShutdown` closes your database
@@ -69,6 +76,7 @@ path from it.
 | Node.js | `>=22` (`>=22.12` with NestJS 12) |
 | NestJS | `^11.0.0 \|\| ^12.0.0` |
 | `@aws-sdk/client-sqs` | `^3.600.0` |
+| `@nestjs/outbox` (optional) | `^1.0.0`, on Node.js `>=22.12` |
 | Emulators | any that speaks the AWS JSON protocol: ElasticMQ `>=1.4.0` (tested), LocalStack |
 
 ## Installation
@@ -128,7 +136,8 @@ Call `app.enableShutdownHooks()` so a `SIGTERM` drains the consumers.
 > receive then asks for up to `min(10, free slots)` messages.
 
 The package README covers the options, the error mapper and the dead-letter
-recipe, the producer, emulators, and testing:
+recipe, batch handlers, the health check, the outbox transport, the producer,
+emulators, and testing:
 [packages/sqs/README.md](packages/sqs/README.md).
 
 ## Repository Layout

@@ -16,13 +16,23 @@ export interface SqsPollerOptions {
   waitTimeSeconds: number;
   receiveTimeoutMs: number;
   visibilityTimeout?: number;
+  /** One permit covers everything a receive returns, for a batch handler. */
+  batch: boolean;
   permits: SqsPermits;
   clock: SqsClock;
   logger: LoggerService;
-  /** Hand one received message to the dispatcher; it gives its permit back. */
-  dispatch(message: SqsReceivedMessage): void;
+  /** Hand the messages of one receive to the dispatcher; it gives their permits back. */
+  dispatch(messages: SqsReceivedMessage[]): void;
   /** Make messages received after stop visible again (visibility 0). */
   release(messages: SqsReceivedMessage[]): void;
+}
+
+/** What the receive loop has seen. @internal */
+export interface SqsPollerStatus {
+  lastReceiveAt?: number;
+  consecutiveReceiveFailures: number;
+  lastReceiveError?: string;
+  stalled: boolean;
 }
 
 /**
@@ -41,6 +51,10 @@ export class SqsPoller {
   private receiving?: AbortController;
   private loop?: Promise<void>;
   private consecutiveFailures = 0;
+  private lastReceiveAt?: number;
+  private lastReceiveError?: string;
+  /** When the receive in flight started. */
+  private receivingSince?: number;
 
   constructor(private readonly options: SqsPollerOptions) {}
 
@@ -62,6 +76,17 @@ export class SqsPoller {
     await this.loop;
   }
 
+  status(): SqsPollerStatus {
+    const { clock, receiveTimeoutMs } = this.options;
+    return {
+      lastReceiveAt: this.lastReceiveAt,
+      consecutiveReceiveFailures: this.consecutiveFailures,
+      lastReceiveError: this.lastReceiveError,
+      // The deadline aborts a receive; one still there long after it ignored the abort.
+      stalled: this.receivingSince !== undefined && clock.now() - this.receivingSince > 2 * receiveTimeoutMs,
+    };
+  }
+
   private async run(): Promise<void> {
     while (await this.options.permits.waitForAvailable(this.stopping.signal)) {
       await this.pollOnce();
@@ -69,15 +94,18 @@ export class SqsPoller {
   }
 
   private async pollOnce(): Promise<void> {
-    const { permits } = this.options;
-    const requested = Math.min(this.options.maxMessages, permits.available);
-    permits.take(requested);
+    const { permits, batch, maxMessages } = this.options;
+    const requested = batch ? maxMessages : Math.min(maxMessages, permits.available);
+    const taken = batch ? 1 : requested;
+    permits.take(taken);
+    this.receivingSince = this.options.clock.now();
     const outcome = await this.receiveWithDeadline(requested);
+    this.receivingSince = undefined;
     if ('messages' in outcome) {
-      this.accept(outcome.messages, requested);
+      this.accept(outcome.messages, taken);
       return;
     }
-    permits.give(requested);
+    permits.give(taken);
     await this.recover(outcome.failure);
   }
 
@@ -118,8 +146,10 @@ export class SqsPoller {
     );
   }
 
-  private accept(messages: SqsReceivedMessage[], requested: number): void {
+  private accept(messages: SqsReceivedMessage[], taken: number): void {
     this.consecutiveFailures = 0;
+    this.lastReceiveError = undefined;
+    this.lastReceiveAt = this.options.clock.now();
     const settleable = messages.filter(message => message.ReceiptHandle);
     if (settleable.length < messages.length) {
       this.options.logger.warn(
@@ -127,17 +157,17 @@ export class SqsPoller {
           `on "${this.options.queue.key}"; they cannot be settled and were skipped.`,
       );
     }
-    this.options.permits.give(requested - settleable.length);
-    if (this.stopping.signal.aborted) {
-      this.options.permits.give(settleable.length);
-      if (settleable.length > 0) {
-        this.options.release(settleable);
-      }
+    if (settleable.length === 0) {
+      this.options.permits.give(taken);
       return;
     }
-    for (const message of settleable) {
-      this.options.dispatch(message);
+    if (this.stopping.signal.aborted) {
+      this.options.permits.give(taken);
+      this.options.release(settleable);
+      return;
     }
+    this.options.permits.give(this.options.batch ? 0 : taken - settleable.length);
+    this.options.dispatch(settleable);
   }
 
   private async recover(reason: string): Promise<void> {
@@ -145,6 +175,7 @@ export class SqsPoller {
       return;
     }
     this.consecutiveFailures += 1;
+    this.lastReceiveError = reason;
     const delay = Math.min(
       RECEIVE_BACKOFF_MAX_MS,
       RECEIVE_BACKOFF_INITIAL_MS * 2 ** (this.consecutiveFailures - 1),

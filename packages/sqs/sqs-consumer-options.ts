@@ -20,6 +20,8 @@ export interface ResolvedConsumerOptions {
    * could be read.
    */
   effectiveVisibilityTimeout?: number;
+  /** The handler's deadline; unset, there is none. */
+  handlerTimeoutMs?: number;
   /** The visibility heartbeat's timing; unset when the heartbeat is off. */
   heartbeat?: ResolvedSqsHeartbeat;
   /**
@@ -52,6 +54,7 @@ export function resolveConsumerOptions(
   const receiveTimeoutMs = pick('receiveTimeoutMs') ?? waitTimeSeconds * 1000 + RECEIVE_TIMEOUT_GRACE_MS;
   const visibilityTimeout = pick('visibilityTimeout');
   const effectiveVisibilityTimeout = visibilityTimeout ?? queueVisibilityTimeout;
+  const handlerTimeoutMs = pick('handlerTimeoutMs');
   const heartbeat = resolveHeartbeat(pick('heartbeat'), effectiveVisibilityTimeout);
 
   const problems = [
@@ -73,6 +76,13 @@ export function resolveConsumerOptions(
         (Number.isInteger(visibilityTimeout) && visibilityTimeout >= 0 && visibilityTimeout <= SQS_MAX_VISIBILITY_SECONDS),
       `visibilityTimeout must be an integer from 0 to ${SQS_MAX_VISIBILITY_SECONDS}`,
     ),
+    check(
+      handlerTimeoutMs === undefined ||
+        (Number.isInteger(handlerTimeoutMs) &&
+          handlerTimeoutMs >= 1 &&
+          handlerTimeoutMs <= SQS_MAX_VISIBILITY_SECONDS * 1000),
+      `handlerTimeoutMs must be an integer from 1 to ${SQS_MAX_VISIBILITY_SECONDS * 1000} (12 hours)`,
+    ),
     heartbeat.problem,
   ].filter((problem): problem is string => problem !== undefined);
   if (problems.length > 0) {
@@ -86,6 +96,7 @@ export function resolveConsumerOptions(
     receiveTimeoutMs,
     visibilityTimeout,
     effectiveVisibilityTimeout,
+    handlerTimeoutMs,
     heartbeat: heartbeat.timing,
     heartbeatOff: heartbeat.off,
   };

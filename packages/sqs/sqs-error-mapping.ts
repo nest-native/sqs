@@ -14,7 +14,9 @@ import { SqsContext } from './sqs-context';
 export type SqsErrorBehavior = 'retry' | 'delete';
 
 /**
- * Decides the {@link SqsErrorBehavior} of a failed message. It may be async: the
+ * Decides the {@link SqsErrorBehavior} of a failed message. For a batch
+ * handler it is called once per failed message: the ones marked with
+ * `ctx.fail()`, or all of them when the handler threw. It may be async: the
  * transport awaits it before settling the message. A mapper that throws, or
  * returns anything but `'delete'`, retries.
  */

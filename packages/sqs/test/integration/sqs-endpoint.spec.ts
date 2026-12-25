@@ -6,8 +6,13 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { createAwsSqsDriver, SqsDriver, SqsReceivedMessage } from '../../driver';
 import { SqsModuleOptions } from '../../interfaces';
+import type { OutboxEnvelope } from '@nestjs/outbox';
+import { SqsOutboxTransport } from '../../outbox/sqs-outbox.transport';
+import { SqsBatchContext } from '../../sqs-batch-context';
+import { SqsConsumerRegistry } from '../../sqs-consumer-registry';
 import { SqsContext } from '../../sqs-context';
 import { SqsHandler } from '../../sqs-handler.decorator';
+import { SqsHealthIndicator } from '../../sqs-health.indicator';
 import { SqsCtx, SqsMessage } from '../../sqs-params.decorators';
 import { SqsProducerService } from '../../sqs-producer.service';
 import { SqsModule } from '../../sqs.module';
@@ -312,6 +317,160 @@ describe('a Nest application on a real SQS endpoint', { skip }, () => {
       (handled[0].endedAt as number) - handled[0].startedAt >= 5_900,
       'the handler ran three times as long as the visibility timeout',
     );
+  });
+
+  it('redelivers a FIFO group of a batch from its failed message on, in order', async () => {
+    const name = `it-batch-${randomUUID().slice(0, 8)}.fifo`;
+    const url = await queues.create(name, { FifoQueue: 'true' });
+    const batches: string[][] = [];
+
+    @Injectable()
+    class Ledger {
+      @SqsHandler('ledger', { batch: true })
+      post(@SqsMessage() entries: string[], @SqsCtx() context: SqsBatchContext): void {
+        batches.push(entries);
+        if (batches.length === 1) {
+          context.fail(context.messages[entries.indexOf('A2')], new Error('injected failure'));
+        }
+      }
+    }
+
+    // On the queue before the application polls, so its first receive takes all five.
+    const sent = await driver.sendMessages(
+      url,
+      ['A1', 'A2', 'A3', 'B1', 'B2'].map((body, index) => ({
+        id: String(index),
+        body,
+        messageGroupId: body[0],
+        messageDeduplicationId: body,
+      })),
+    );
+    assert.deepEqual(sent.failed, []);
+    const moduleRef = await start([Ledger], { ledger: name });
+    try {
+      await waitFor(() => batches.flat().filter(entry => entry === 'A3').length === 2);
+    } finally {
+      await moduleRef.close();
+    }
+    assert.deepEqual([...batches[0]].sort(), ['A1', 'A2', 'A3', 'B1', 'B2']);
+    assert.deepEqual(batches.slice(1).flat(), ['A2', 'A3'], 'only the failed message and the one behind it came back');
+    assert.deepEqual(
+      await driver.getQueueAttributes(url, ['ApproximateNumberOfMessages', 'ApproximateNumberOfMessagesNotVisible']),
+      { ApproximateNumberOfMessages: '0', ApproximateNumberOfMessagesNotVisible: '0' },
+    );
+  });
+
+  it('retries a message whose handler timed out, while the consumer goes on', async () => {
+    const name = `it-timeout-${randomUUID().slice(0, 8)}`;
+    await queues.create(name);
+    const attempts: string[] = [];
+    let aborted = false;
+
+    @Injectable()
+    class Slow {
+      @SqsHandler('slow', { handlerTimeoutMs: 500 })
+      async handle(@SqsMessage() message: string, @SqsCtx() context: SqsContext): Promise<void> {
+        attempts.push(`${message}#${context.getReceiveCount()}`);
+        if (message === 'stuck' && context.getReceiveCount() === 1) {
+          await new Promise<void>(resolve => {
+            context.signal.addEventListener('abort', () => {
+              aborted = true;
+              resolve();
+            });
+          });
+        }
+      }
+    }
+
+    const moduleRef = await start([Slow], { slow: name });
+    try {
+      await moduleRef.get(SqsProducerService).send('slow', { body: 'stuck' });
+      await waitFor(() => attempts.length === 1);
+      await moduleRef.get(SqsProducerService).send('slow', { body: 'next' });
+      await waitFor(() => attempts.length === 3);
+    } finally {
+      await moduleRef.close();
+    }
+    assert.deepEqual(attempts, ['stuck#1', 'next#1', 'stuck#2']);
+    assert.equal(aborted, true);
+  });
+
+  it('reports the health of its queues, and of a consumer it stops and starts', async () => {
+    const name = `it-health-${randomUUID().slice(0, 8)}`;
+    await queues.create(name);
+    const received: string[] = [];
+
+    @Injectable()
+    class Orders {
+      @SqsHandler('orders')
+      placed(@SqsMessage() order: string): void {
+        received.push(order);
+      }
+    }
+
+    const moduleRef = await start([Orders], { orders: name, gone: `it-gone-${randomUUID().slice(0, 8)}` });
+    try {
+      const health = moduleRef.get(SqsHealthIndicator);
+      const consumer = moduleRef.get(SqsConsumerRegistry).get('orders');
+      await waitFor(() => consumer.status().lastReceiveAt !== undefined);
+      assert.equal((await health.isHealthy()).sqs.status, 'up');
+
+      await consumer.stop();
+      await moduleRef.get(SqsProducerService).send('orders', { body: 'waiting' });
+      const paused = (await health.isHealthy('sqs', { queues: ['orders', 'gone'] })).sqs;
+      assert.equal(paused.status, 'down');
+      assert.match(paused.message as string, /^"gone": /);
+      assert.equal(paused.queues.orders.status, 'up');
+      assert.equal(paused.queues.orders.messages, 1);
+      assert.equal(paused.queues.orders.consumer?.state, 'stopped');
+      assert.deepEqual(received, []);
+
+      await consumer.start();
+      await waitFor(() => received.length === 1);
+    } finally {
+      await moduleRef.close();
+    }
+  });
+
+  it('publishes an outbox through SQS, in order per key, and once when the relay repeats itself', async () => {
+    const name = `it-outbox-${randomUUID().slice(0, 8)}.fifo`;
+    await queues.create(name, { FifoQueue: 'true' });
+    const received: OutboxEnvelope[] = [];
+
+    @Injectable()
+    class Orders {
+      @SqsHandler('orders', { concurrency: 5 })
+      placed(@SqsMessage() envelope: OutboxEnvelope): void {
+        received.push(envelope);
+      }
+    }
+
+    const moduleRef = await start([Orders], { orders: name });
+    try {
+      const outbox = new (SqsOutboxTransport())(moduleRef.get(SqsProducerService));
+      const { signal } = new AbortController();
+      for (const seq of [1, 2, 2, 3]) {
+        await outbox.publish(
+          {
+            id: `${name}-${seq}`,
+            topic: 'orders',
+            payload: { seq },
+            headers: {},
+            key: 'São Paulo',
+            createdAt: Date.now(),
+            availableAt: Date.now(),
+            attempts: 0,
+            lastError: null,
+          },
+          { signal },
+        );
+      }
+      await waitFor(() => received.length >= 3);
+      await delay(500);
+    } finally {
+      await moduleRef.close();
+    }
+    assert.deepEqual(received.map(({ payload }) => payload), [{ seq: 1 }, { seq: 2 }, { seq: 3 }]);
   });
 
   it('fails the bootstrap when a handler names a queue that does not exist', async () => {
